@@ -1,0 +1,110 @@
+# Multi-Model Agent RAG Configuration
+# Used by rag_ollama_chatbot.py
+
+global:
+  data_path: "./data"              # Thư mục chứa file *.txt để index
+  chroma_path: "./chroma_db"       # Thư mục lưu vector database
+
+embeddings:
+  model: "nomic-embed-text"        # Ollama embedding model
+
+chunking:
+  chunk_size: 1000                 # Kích thước mỗi chunk (characters)
+  chunk_overlap: 200               # Overlap giữa các chunks
+  separators:                      # Thứ tự split text
+    - "\n\n"
+    - "\n"
+    - ". "
+    - ", "
+    - " "
+    - ""
+
+retriever:
+  k: 5                             # Số chunks retrieve cho mỗi query
+  
+  # Parent-Child / Hierarchical Retrieval
+  # Thay vì lấy đúng k chunks, lấy toàn bộ parent document/section của top chunks
+  parent_child:
+    enabled: true                  # Bật parent-child retrieval
+    group_by: "page_id"            # Group theo field nào? (page_id, doc_id, source)
+    top_parents: 3                 # Lấy bao nhiêu parent documents
+    ranking_method: "max_score"    # Cách rank: "max_score", "avg_score", "sum_score"
+    include_neighbors: true        # Có lấy chunks liền kề không?
+    neighbor_distance: 1           # Lấy bao nhiêu chunks trước/sau
+
+limits:
+  chunk_char_max: 2000             # Max chars cho mỗi chunk khi refine
+  context_char_max: 8000           # Max chars cho context gửi vào LLM
+
+# Pipeline stages - có thể enable/disable từng stage
+stages:
+  # Stage 1: Query Rewrite - Viết lại câu hỏi để search tốt hơn
+  query_rewrite:
+    enabled: true
+    model: "qwen3:4b"
+    system_prompt: "Bạn là trợ lý viết lại câu hỏi A nhận được từ user để search hiệu quả hơn."
+    instruction: |
+      Câu hỏi: {question}
+      
+      Viết lại câu hỏi này cho dễ tìm kiếm hơn. Trả về JSON:
+      {{
+        "rewritten_query": "câu hỏi đã viết lại",
+        "expansions": ["câu hỏi mở rộng 1", "câu hỏi mở rộng 2"]
+      }}
+    params:
+      temperature: 0.8
+      num_ctx: 2048
+
+  # Stage 2: Context Refine - Lọc và tinh chỉnh context
+  context_refine:
+    enabled: true
+    model: "qwen3:4b"           # Model nhỏ, nhanh cho task này
+    system_prompt: "Bạn là trợ lý lọc thông tin liên quan. Thông tin bạn lọc được gọi là B."
+    instruction: |
+      Câu hỏi: {question}
+      
+      Các chunks sau đây được retrieve:
+      {chunks}
+      
+      Chọn và tóm tắt những chunks liên quan nhất. Trả về JSON:
+      {{
+        "refined_context": "context đã lọc và tóm tắt",
+        "keep_ids": [1, 3, 5]
+      }}
+    params:
+      temperature: 0.2
+      num_ctx: 4096
+
+  # Stage 3: Answer - Trả lời câu hỏi dựa trên context
+  answer:
+    model: "gpt-oss:20b"
+    system_prompt: "Bạn là trợ lý AI thông minh, trả lời chính xác dựa trên context A,B nhận được. Nội dung bạn trả lời gọi là C."
+    instruction: |
+      Context:
+      {context}
+      
+      Câu hỏi: {question}
+      
+      Trả lời chi tiết dựa trên context trên. Nếu không có thông tin, hãy nói rõ.
+    params:
+      temperature: 0.7
+      num_ctx: 4096
+      top_p: 0.3
+
+  # Stage 4: Post-Edit - Chỉnh sửa và thêm citations
+  post_edit:
+    enabled: true
+    model: "qwen3:4b"
+    system_prompt: "Bạn là editor chỉnh sửa câu trả lời cho rõ ràng hơn. Hãy kiểm tra xem câu trả lời C có trả lời được câu hỏi A ban đầu đặt ra chưa, nếu chưa hãy bổ sung thêm thông tin từ context. Thêm citations vào câu trả lời."
+    instruction: |
+      Câu trả lời:
+      {answer}
+      
+      Nguồn:
+      {sources}
+      
+      Chỉnh sửa câu trả lời cho mạch lạc, thêm citations nếu cần. 
+      Format: "... theo [chunk_id] ..." hoặc "Nguồn: [chunk_id]"
+    params:
+      temperature: 0.3
+      num_ctx: 2048

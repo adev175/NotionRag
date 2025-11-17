@@ -1,0 +1,66 @@
+version: '3.8'
+
+# NotionRag Docker Compose - Chatbot Only
+# Ollama server runs separately (external)
+# Date: 2025-11-17
+
+services:
+  notionrag-chatbot:
+    build:
+      context: .
+      dockerfile: Dockerfile
+    image: notionrag:latest
+    container_name: notionrag-chatbot
+    
+    ports:
+      - "${CHATBOT_PORT:-8002}:8002"
+    
+    env_file:
+      - .env
+    
+    environment:
+      - CHATBOT_PORT=8002
+      - AGENTS_CONFIG=agents.config.yaml
+      - PYTHONUNBUFFERED=1
+      - LOG_LEVEL=${LOG_LEVEL:-INFO}
+      - OLLAMA_BASE_URL=${OLLAMA_BASE_URL}
+      - EMBEDDING_MODEL=${EMBEDDING_MODEL:-nomic-embed-text}
+      - CHROMA_PERSIST_DIR=/app/chroma_db
+      - NOTION_TOKEN=${NOTION_TOKEN}
+      - PAGE_ID=${PAGE_ID}
+      - NOTION_WORKSPACE_NAME=${NOTION_WORKSPACE_NAME:-Notion_Content}
+    
+    volumes:
+      - ./chroma_db:/app/chroma_db
+      - ./data:/app/data
+      - ./logs:/app/logs
+      - ./agents.config.yaml:/app/agents.config.yaml:ro
+      - ./notion_sync_metadata.json:/app/notion_sync_metadata.json
+    
+    restart: unless-stopped
+    
+    healthcheck:
+      test: ["CMD", "curl", "-f", "http://localhost:8002/health"]
+      interval: 30s
+      timeout: 10s
+      start_period: 40s
+      retries: 3
+    
+    deploy:
+      resources:
+        limits:
+          cpus: '2.0'
+          memory: 4G
+        reservations:
+          cpus: '1.0'
+          memory: 2G
+    
+    command: ["chatbot"]
+
+networks:
+  default:
+    name: notionrag-network
+
+volumes:
+  chroma_data:
+    driver: local
